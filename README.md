@@ -30,6 +30,7 @@ Qué hace:
    que reescribe cada request a esas URLs (y sus sub-paths) hacia `http://127.0.0.1:<puerto>`.
 
 En la pestaña **Logs** de cada entorno ves cada request y la mockeás con un click.
+Las rutas que creás se guardan en el mismo `.json`, así que la próxima vez siguen ahí.
 
 ### Cómo se captura el cliente
 
@@ -45,7 +46,6 @@ nodemock -m https://httpbin.org -m http://localhost:3000/api npm run dev
   viajando (si la request original era al mismo origen, se manda con `credentials: 'include'`).
 - Si Mockoon no responde, el script reintenta directo a la URL original.
 - El estado de Mockoon se toma al cargar la página: si arrancás o parás un entorno, recargá.
-Las rutas que creás se guardan en el mismo `.json`, así que la próxima vez siguen ahí.
 
 **Si el entorno está detenido, el tráfico va directo al destino real**: la app nunca se rompe por Mockoon.
 La consola avisa cuando un entorno pasa a activo o detenido.

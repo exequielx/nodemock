@@ -20,10 +20,9 @@ nodemock -m https://api.ejemplo.com -m https://auth.otro.com/v1 npm run dev
 
 Qué hace:
 
-1. Por cada URL crea (o reutiliza) **dos entornos** de Mockoon en `~/.nodemock/<carpeta-del-proyecto>/`,
-   cada uno con su puerto (desde 3101) y **proxy activado hacia esa URL**:
-   - `SSR · <host>` (`<host>.json`): requests que hace Node.
-   - `Cliente · <host>` (`<host>.client.json`): requests que hace el navegador.
+1. Por cada URL crea (o reutiliza) **un entorno** de Mockoon en `~/.nodemock/<carpeta-del-proyecto>/<host>.json`,
+   con su puerto (desde 3101) y **proxy activado hacia esa URL**. Ese entorno recibe tanto las requests
+   que hace Node (SSR, API routes) como las que hace el navegador.
 2. Abre Mockoon de escritorio con un **perfil propio del proyecto** (`--user-data-dir`), con solo esos
    entornos y **ya corriendo** (no hay que darle ▶). Tu Mockoon habitual no se toca.
 3. Espera a que los entornos estén arriba y lanza tu comando con `NODE_OPTIONS=--require redirect.js`,
@@ -36,13 +35,13 @@ Las rutas que creás se guardan en el mismo `.json`, así que la próxima vez si
 
 El preload agrega un `<script>` en el `<head>` de las páginas HTML que sirve tu dev server (Next, Vite,
 Express...). Ese script envuelve `fetch` y `XMLHttpRequest` del navegador y manda las URLs configuradas al
-entorno Cliente. Funciona también con rutas del propio dev server, por ejemplo tus API routes:
+mismo entorno de Mockoon. Funciona también con rutas del propio dev server, por ejemplo tus API routes:
 
 ```
 nodemock -m https://httpbin.org -m http://localhost:3000/api npm run dev
 ```
 
-- El entorno Cliente responde CORS con el origen exacto y `Allow-Credentials`, así que las cookies siguen
+- El entorno responde CORS con el origen exacto y `Allow-Credentials`, así que las cookies siguen
   viajando (si la request original era al mismo origen, se manda con `credentials: 'include'`).
 - Si Mockoon no responde, el script reintenta directo a la URL original.
 - El estado de Mockoon se toma al cargar la página: si arrancás o parás un entorno, recargá.
@@ -57,7 +56,7 @@ La consola avisa cuando un entorno pasa a activo o detenido.
 | `-m, --mock <url>` | URL a interceptar (repetible o separadas por coma). También `NODEMOCK_URLS`. |
 | `--dir <carpeta>` | dónde guardar los `.json` (por ejemplo `./mockoon` para versionarlos con el proyecto) |
 | `--port-base <n>` | primer puerto para entornos nuevos (default 3101) |
-| `--ssr-only` / `--client-only` | capturar un solo lado |
+| `--ssr-only` / `--client-only` | capturar solo el tráfico de Node o solo el del navegador |
 | `--no-open` | no registrar ni abrir Mockoon (por ejemplo si usás `@mockoon/cli`) |
 
 `NODEMOCK_MOCKOON_EXE`: ruta a Mockoon si no está en el lugar estándar.

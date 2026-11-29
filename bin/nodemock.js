@@ -24,7 +24,7 @@ const dim = c('2'), bold = c('1'), red = c('31'), green = c('32'), yellow = c('3
 // ---------------- args ----------------
 const argv = process.argv.slice(2);
 const mocks = [];
-let dir = null, portBase = 3101, open = true;
+let dir = null, portBase = 3101, open = true, sides = ['ssr', 'client'];
 if (process.env.NODEMOCK_URLS) mocks.push(...process.env.NODEMOCK_URLS.split(',').map(s => s.trim()).filter(Boolean));
 while (argv.length && argv[0].startsWith('-')) {
   const a = argv.shift();
@@ -32,6 +32,8 @@ while (argv.length && argv[0].startsWith('-')) {
   else if (a === '--dir') dir = argv.shift();
   else if (a === '--port-base') portBase = Number(argv.shift());
   else if (a === '--no-open') open = false;
+  else if (a === '--ssr-only') sides = ['ssr'];
+  else if (a === '--client-only') sides = ['client'];
   else if (a === '--help' || a === '-h') { help(); process.exit(0); }
   else if (a === '--version') { console.log(VERSION); process.exit(0); }
   else if (a === '--') break;
@@ -43,14 +45,16 @@ Uso:
   nodemock --mock <url> [--mock <url> ...] <comando...>
   ej: nodemock --mock https://api.ejemplo.com --mock https://auth.otro.com/v1 npm run dev
 
-Cada URL se convierte en un entorno de Mockoon (un .json) con proxy hacia esa URL.
-Abre Mockoon con esos entornos corriendo y lanza tu comando con el tráfico redirigido:
-lo que mockees responde Mockoon, el resto sigue al destino real.
+Cada URL se convierte en dos entornos de Mockoon con proxy hacia esa URL: "SSR" (requests de Node)
+y "Cliente" (requests del navegador). Abre Mockoon con esos entornos corriendo y lanza tu comando con
+el tráfico redirigido: lo que mockees responde Mockoon, el resto sigue al destino real.
 
 Opciones:
   -m, --mock <url>     URL a interceptar (repetible o separadas por coma). También NODEMOCK_URLS.
   --dir <carpeta>      dónde guardar los .json (default ~/.nodemock/<carpeta-del-proyecto>)
   --port-base <n>      primer puerto para entornos nuevos (default 3101)
+  --ssr-only           solo tráfico de Node
+  --client-only        solo tráfico del navegador
   --no-open            no abrir Mockoon de escritorio (ej. si usás @mockoon/cli)
   -h, --help`);
 }
@@ -71,31 +75,52 @@ for (const f of fs.readdirSync(dir)) {
   if (j && j.port) usedPorts.add(Number(j.port));
 }
 
+// CORS para el entorno Cliente: origen exacto + credenciales (cookies), en respuestas mockeadas,
+// preflight (headers) y respuestas del proxy (proxyResHeaders, pisan los CORS de la API real).
+const CLIENT_CORS = [
+  { key: 'Access-Control-Allow-Origin', value: "{{header 'Origin' '*'}}" },
+  { key: 'Access-Control-Allow-Credentials', value: 'true' },
+  { key: 'Access-Control-Allow-Methods', value: 'GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS' },
+  { key: 'Access-Control-Allow-Headers', value: "{{header 'Access-Control-Request-Headers' 'Content-Type, Authorization'}}" },
+  { key: 'Vary', value: 'Origin' },
+];
+const SIDE_LABEL = { ssr: 'SSR', client: 'Cliente' };
+
 const envs = [];
-for (const raw of mocks) {
-  let u;
-  try { u = new URL(raw); } catch { console.error(red(`URL inválida: ${raw}`)); process.exit(1); }
-  if (!/^https?:$/.test(u.protocol)) { console.error(red(`Solo http/https: ${raw}`)); process.exit(1); }
-  const p = u.pathname.replace(/\/+$/, '') || '/';
-  const file = path.join(dir, `${slug(u)}.json`);
-  let env = readJson(file), created = false;
-  if (!env) {
-    let port = portBase;
-    while (usedPorts.has(port)) port++;
-    usedPorts.add(port);
-    env = {
-      uuid: crypto.randomUUID(), lastMigration: MOCKOON_MIGRATION,
-      name: `${project} · ${u.host}${p === '/' ? '' : p}`,
-      endpointPrefix: '', latency: 0, port, hostname: '',
-      folders: [], routes: [], rootChildren: [],
-      proxyMode: true, proxyHost: u.origin, proxyRemovePrefix: false,
-      tlsOptions: { enabled: false, type: 'CERT', pfxPath: '', certPath: '', keyPath: '', caPath: '', passphrase: '' },
-      cors: true, headers: [], proxyReqHeaders: [], proxyResHeaders: [], data: [], callbacks: [],
-    };
-    fs.writeFileSync(file, JSON.stringify(env, null, 2));
-    created = true;
+for (const side of sides) {
+  for (const raw of mocks) {
+    let u;
+    try { u = new URL(raw); } catch { console.error(red(`URL inválida: ${raw}`)); process.exit(1); }
+    if (!/^https?:$/.test(u.protocol)) { console.error(red(`Solo http/https: ${raw}`)); process.exit(1); }
+    const p = u.pathname.replace(/\/+$/, '') || '/';
+    const label = `${u.host}${p === '/' ? '' : p}`;
+    const file = path.join(dir, `${slug(u)}${side === 'client' ? '.client' : ''}.json`);
+    let env = readJson(file), created = false;
+    if (!env) {
+      let port = portBase;
+      while (usedPorts.has(port)) port++;
+      usedPorts.add(port);
+      env = {
+        uuid: crypto.randomUUID(), lastMigration: MOCKOON_MIGRATION,
+        name: `${SIDE_LABEL[side]} · ${label}`,
+        endpointPrefix: '', latency: 0, port, hostname: '',
+        folders: [], routes: [], rootChildren: [],
+        proxyMode: true, proxyHost: u.origin, proxyRemovePrefix: false,
+        tlsOptions: { enabled: false, type: 'CERT', pfxPath: '', certPath: '', keyPath: '', caPath: '', passphrase: '' },
+        cors: true,
+        headers: side === 'client' ? CLIENT_CORS : [],
+        proxyReqHeaders: [],
+        proxyResHeaders: side === 'client' ? CLIENT_CORS : [],
+        data: [], callbacks: [],
+      };
+      fs.writeFileSync(file, JSON.stringify(env, null, 2));
+      created = true;
+    } else if (side === 'ssr' && env.name === `${project} · ${label}`) {
+      env.name = `SSR · ${label}`; // nombre de versiones anteriores
+      fs.writeFileSync(file, JSON.stringify(env, null, 2));
+    }
+    envs.push({ side, origin: u.origin, path: p, port: Number(env.port), name: env.name, uuid: env.uuid, file, created, proxy: env.proxyMode ? env.proxyHost : null });
   }
-  envs.push({ origin: u.origin, path: p, port: Number(env.port), name: env.name, uuid: env.uuid, file, created, proxy: env.proxyMode ? env.proxyHost : null });
 }
 
 // ---------------- Mockoon de escritorio ----------------
@@ -152,14 +177,17 @@ async function startMockoon() {
   const exe = mockoonExe();
   if (!exe) return red('No encontré Mockoon de escritorio. Instalalo o definí NODEMOCK_MOCKOON_EXE con la ruta al ejecutable.');
   const settings = readJson(profileSettings) || {};
-  const list = settings.environments || [];
-  const have = new Set(list.map(e => e.uuid));
-  const missing = envs.filter(e => !have.has(e.uuid));
+  const prev = settings.environments || [];
+  const ours = new Set(envs.map(e => e.uuid));
+  const list = [
+    ...envs.map(e => prev.find(x => x.uuid === e.uuid) || { uuid: e.uuid, path: e.file, cloud: false, lastServerHash: null }),
+    ...prev.filter(x => !ours.has(x.uuid)),
+  ];
+  const changed = list.length !== prev.length || list.some((x, i) => x.uuid !== prev[i].uuid);
   const pids = profilePids();
-  if (pids.length && !missing.length) return null; // ya está abierto con todo
+  if (pids.length && !changed) return null; // ya está abierto con todo
   if (pids.length) { killPids(pids); await sleep(800); } // reabrir para que tome los entornos nuevos
 
-  for (const e of missing) list.push({ uuid: e.uuid, path: e.file, cloud: false, lastServerHash: null });
   Object.assign(settings, {
     environments: list,
     startEnvironmentsOnLoad: true,
@@ -204,9 +232,12 @@ function probe(e, silent) {
 // ---------------- arranque ----------------
 (async () => {
   console.log(`${bold(magenta('nodemock'))} ${dim('v' + VERSION)}  ${dim('entornos en ' + dir)}`);
-  for (const e of envs) {
-    console.log(`  ${cyan((e.origin + (e.path === '/' ? '' : e.path)).padEnd(40))} → ${bold('127.0.0.1:' + e.port)}  `
-      + `${dim(e.created ? '(nuevo)' : '(existente)')}${e.proxy ? '' : yellow('  proxy desactivado en el entorno: lo no mockeado da 404')}`);
+  for (const side of sides) {
+    console.log(bold(`  ${SIDE_LABEL[side]}`));
+    for (const e of envs.filter(x => x.side === side)) {
+      console.log(`    ${cyan((e.origin + (e.path === '/' ? '' : e.path)).padEnd(40))} → ${bold(':' + e.port)}  `
+        + `${dim(e.created ? '(nuevo)' : '(existente)')}${e.proxy ? '' : yellow('  proxy desactivado en el entorno: lo no mockeado da 404')}`);
+    }
   }
 
   if (open) {
@@ -240,7 +271,8 @@ function run() {
   const nodeOpts = [process.env.NODE_OPTIONS, `--require "${preloadPath}"`].filter(Boolean).join(' ');
   const env = {
     ...process.env, NODE_OPTIONS: nodeOpts,
-    NODEMOCK_MAP: JSON.stringify(envs.map(({ origin, path: p, port, name }) => ({ origin, path: p, port, name, up: !!state.get(port) }))),
+    NODEMOCK_MAP: JSON.stringify(Object.fromEntries(['ssr', 'client'].map(side => [side,
+      envs.filter(e => e.side === side).map(({ origin, path: p, port, name }) => ({ origin, path: p, port, name, up: !!state.get(port) }))]))),
   };
 
   let child;

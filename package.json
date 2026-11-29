@@ -1,0 +1,13 @@
+{
+  "name": "nodemock",
+  "version": "0.1.0",
+  "description": "Redirige el tráfico saliente de Node (SSR, API routes) a Mockoon por URL, sin tocar tu proyecto. Lo no mockeado pasa al destino real vía el proxy de Mockoon.",
+  "bin": {
+    "nodemock": "bin/nodemock.js"
+  },
+  "files": ["bin", "redirect.js"],
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT"
+}
